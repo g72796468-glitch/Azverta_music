@@ -28,6 +28,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.Slider
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -99,10 +103,25 @@ private fun AzvertaApp() {
     var isPlaying by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf("Главная") }
     var liked by remember { mutableStateOf(false) }
+    var showPlayerScreen by remember { mutableStateOf(false) }
+    var positionMs by remember { mutableStateOf(0L) }
+    var durationMs by remember { mutableStateOf(0L) }
     var shuffleEnabled by remember { mutableStateOf(false) }
     var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
     val importedSongs = remember { mutableStateListOf<ImportedSong>() }
     var importMessage by remember { mutableStateOf("Поддерживаются CSV, M3U и TXT-плейлисты") }
+
+    LaunchedEffect(player) {
+        while (true) {
+            player?.let { controller ->
+                positionMs = controller.currentPosition.coerceAtLeast(0L)
+                durationMs = controller.duration.takeIf { it > 0L && it != C.TIME_UNSET } ?: 0L
+                currentIndex = controller.currentMediaItemIndex
+            }
+            delay(300)
+        }
+    }
+    BackHandler(showPlayerScreen) { showPlayerScreen = false }
 
     DisposableEffect(player) {
         val activePlayer = player
@@ -336,6 +355,9 @@ private fun AzvertaApp() {
                     if (currentIndex in tracks.indices) {
                         MiniPlayer(
                             title = tracks[currentIndex].title,
+                            positionMs = positionMs,
+                            durationMs = durationMs,
+                            onExpand = { showPlayerScreen = true },
                             isPlaying = isPlaying,
                             onPlayPause = {
                                 if (activePlayer.isPlaying) activePlayer.pause()
@@ -388,6 +410,21 @@ private fun AzvertaApp() {
                         }
                     }
                     Spacer(Modifier.height(8.dp))
+                }
+                if (showPlayerScreen && currentIndex in tracks.indices) {
+                    FullPlayerScreen(
+                        title = tracks[currentIndex].title,
+                        isPlaying = isPlaying,
+                        positionMs = positionMs,
+                        durationMs = durationMs,
+                        liked = liked,
+                        onLike = { liked = !liked },
+                        onClose = { showPlayerScreen = false },
+                        onPlayPause = { if (activePlayer.isPlaying) activePlayer.pause() else activePlayer.play() },
+                        onPrevious = { if (activePlayer.hasPreviousMediaItem()) activePlayer.seekToPreviousMediaItem() },
+                        onNext = { if (activePlayer.hasNextMediaItem()) activePlayer.seekToNextMediaItem() },
+                        onSeek = { activePlayer.seekTo(it) }
+                    )
                 }
             }
         }
@@ -515,6 +552,9 @@ private fun TrackRow(track: Track, selected: Boolean, onClick: () -> Unit) {
 @Composable
 private fun MiniPlayer(
     title: String,
+    positionMs: Long,
+    durationMs: Long,
+    onExpand: () -> Unit,
     isPlaying: Boolean,
     onPlayPause: () -> Unit,
     onPrevious: () -> Unit,
@@ -554,7 +594,7 @@ private fun MiniPlayer(
             Text("♫", color = Violet, fontSize = 22.sp)
         }
         Spacer(Modifier.width(11.dp))
-        Text(title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text(title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).clickable(onClick = onExpand))
         Text("«", color = Muted, fontSize = 20.sp, modifier = Modifier.clickable(onClick = onPrevious).padding(5.dp))
         Text(
             if (isPlaying) "Ⅱ" else "▶",
@@ -582,4 +622,104 @@ private fun MiniPlayer(
             )
         }
     }
+    Column(
+        modifier = Modifier.fillMaxWidth()
+            .clip(RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp))
+            .background(Color(0xEE252238))
+            .padding(start = 13.dp, end = 13.dp, bottom = 10.dp)
+    ) {
+        Slider(
+            value = if (durationMs > 0L) positionMs.coerceIn(0L, durationMs).toFloat() else 0f,
+            onValueChange = { },
+            valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+            enabled = false,
+            modifier = Modifier.fillMaxWidth()
+        )
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+            Text(formatTime(positionMs), color = Muted, fontSize = 9.sp)
+            Text(formatTime(durationMs), color = Muted, fontSize = 9.sp)
+        }
+    }
+}
+
+@Composable
+private fun FullPlayerScreen(
+    title: String,
+    isPlaying: Boolean,
+    positionMs: Long,
+    durationMs: Long,
+    liked: Boolean,
+    onLike: () -> Unit,
+    onClose: () -> Unit,
+    onPlayPause: () -> Unit,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onSeek: (Long) -> Unit
+) {
+    var sliderPosition by remember(positionMs) { mutableStateOf(positionMs.toFloat()) }
+    Box(
+        Modifier.fillMaxSize()
+            .background(Brush.verticalGradient(listOf(Color(0xFF30234F), Night, Color(0xFF080910))))
+            .padding(horizontal = 26.dp, vertical = 22.dp)
+    ) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Text("⌄", color = Color.White, fontSize = 32.sp, modifier = Modifier.clickable(onClick = onClose))
+                Spacer(Modifier.weight(1f))
+                Text("NOW PLAYING", color = Violet, fontSize = 10.sp, letterSpacing = 2.sp)
+                Spacer(Modifier.weight(1f))
+                Text("AZVERTA", color = Muted, fontSize = 10.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            Box(
+                Modifier.size(270.dp).clip(CircleShape)
+                    .background(Brush.radialGradient(listOf(Color(0xFF6D55A9), Color(0xFF252139), Color(0xFF090A10))))
+                    .border(1.dp, Color(0x557F68C8), CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                Box(Modifier.fillMaxSize(0.88f).border(1.dp, Color(0x33FFFFFF), CircleShape).padding(18.dp).border(1.dp, Color(0x33FFFFFF), CircleShape), contentAlignment = Alignment.Center) {
+                    Box(Modifier.size(86.dp).clip(CircleShape).background(Color(0xFFB6A1FF)), contentAlignment = Alignment.Center) {
+                        Text("A", color = Night, fontSize = 34.sp, fontWeight = FontWeight.Black)
+                    }
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text(title, color = Color.White, fontSize = 23.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Локальная медиатека • Azverta", color = Muted, fontSize = 12.sp)
+                }
+                Text(if (liked) "♥" else "♡", color = if (liked) Violet else Muted, fontSize = 30.sp, modifier = Modifier.clickable(onClick = onLike).padding(8.dp))
+            }
+            Spacer(Modifier.height(20.dp))
+            Slider(
+                value = if (durationMs > 0L) sliderPosition.coerceIn(0f, durationMs.toFloat()) else 0f,
+                onValueChange = { sliderPosition = it },
+                onValueChangeFinished = { onSeek(sliderPosition.toLong()) },
+                valueRange = 0f..durationMs.coerceAtLeast(1L).toFloat(),
+                enabled = durationMs > 0L
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                Text(formatTime(positionMs), color = Muted, fontSize = 11.sp)
+                Text(formatTime(durationMs), color = Muted, fontSize = 11.sp)
+            }
+            Spacer(Modifier.height(24.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly, verticalAlignment = Alignment.CenterVertically) {
+                Text("⇄", color = Muted, fontSize = 25.sp)
+                Text("|◀", color = Color.White, fontSize = 27.sp, modifier = Modifier.clickable(onClick = onPrevious).padding(8.dp))
+                Box(Modifier.size(76.dp).clip(CircleShape).background(Brush.linearGradient(listOf(Violet, Color(0xFF6446B5)))), contentAlignment = Alignment.Center) {
+                    Text(if (isPlaying) "Ⅱ" else "▶", color = Color.White, fontSize = 30.sp, modifier = Modifier.clickable(onClick = onPlayPause))
+                }
+                Text("▶|", color = Color.White, fontSize = 27.sp, modifier = Modifier.clickable(onClick = onNext).padding(8.dp))
+                Text("♡", color = Muted, fontSize = 25.sp)
+            }
+            Spacer(Modifier.height(34.dp))
+        }
+    }
+}
+
+private fun formatTime(milliseconds: Long): String {
+    if (milliseconds <= 0L) return "0:00"
+    val totalSeconds = milliseconds / 1000
+    return String.format(Locale.ROOT, "%d:%02d", totalSeconds / 60, totalSeconds % 60)
 }
