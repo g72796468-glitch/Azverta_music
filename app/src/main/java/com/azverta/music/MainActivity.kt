@@ -54,6 +54,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import java.util.Locale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.media3.common.AudioAttributes
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
@@ -73,12 +75,26 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AzvertaApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val player = remember { ExoPlayer.Builder(context).build() }
+    val player = remember {
+        ExoPlayer.Builder(context)
+            // Respect Android audio focus and pause when headphones are unplugged.
+            .setAudioAttributes(
+                AudioAttributes.Builder()
+                    .setUsage(C.USAGE_MEDIA)
+                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
+                    .build(),
+                true
+            )
+            .setHandleAudioBecomingNoisy(true)
+            .build()
+    }
     val tracks = remember { mutableStateListOf<Track>() }
     var currentIndex by remember { mutableStateOf(-1) }
     var isPlaying by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf("Главная") }
     var liked by remember { mutableStateOf(false) }
+    var shuffleEnabled by remember { mutableStateOf(false) }
+    var repeatMode by remember { mutableStateOf(Player.REPEAT_MODE_OFF) }
     val importedSongs = remember { mutableStateListOf<ImportedSong>() }
     var importMessage by remember { mutableStateOf("Поддерживаются CSV, M3U и TXT-плейлисты") }
 
@@ -309,7 +325,22 @@ private fun AzvertaApp() {
                                     player.play()
                                 }
                             },
-                            onNext = { if (player.hasNextMediaItem()) player.seekToNextMediaItem() }
+                            onPrevious = { if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() },
+                            onNext = { if (player.hasNextMediaItem()) player.seekToNextMediaItem() },
+                            shuffleEnabled = shuffleEnabled,
+                            onShuffle = {
+                                shuffleEnabled = !shuffleEnabled
+                                player.shuffleModeEnabled = shuffleEnabled
+                            },
+                            repeatMode = repeatMode,
+                            onRepeat = {
+                                repeatMode = when (repeatMode) {
+                                    Player.REPEAT_MODE_OFF -> Player.REPEAT_MODE_ALL
+                                    Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
+                                    else -> Player.REPEAT_MODE_OFF
+                                }
+                                player.repeatMode = repeatMode
+                            }
                         )
                         Spacer(Modifier.height(12.dp))
                     }
@@ -467,7 +498,12 @@ private fun MiniPlayer(
     title: String,
     isPlaying: Boolean,
     onPlayPause: () -> Unit,
-    onNext: () -> Unit
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    shuffleEnabled: Boolean,
+    onShuffle: () -> Unit,
+    repeatMode: Int,
+    onRepeat: () -> Unit
 ) {
     val transition = rememberInfiniteTransition(label = "equalizer")
     val pulse by transition.animateFloat(
@@ -500,12 +536,31 @@ private fun MiniPlayer(
         }
         Spacer(Modifier.width(11.dp))
         Text(title, color = Color.White, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+        Text("«", color = Muted, fontSize = 20.sp, modifier = Modifier.clickable(onClick = onPrevious).padding(5.dp))
         Text(
             if (isPlaying) "Ⅱ" else "▶",
             color = Color.White,
             fontSize = 19.sp,
-            modifier = Modifier.clickable(onClick = onPlayPause).padding(8.dp)
+            modifier = Modifier.clickable(onClick = onPlayPause).padding(7.dp)
         )
-        Text("»", color = Violet, fontSize = 23.sp, modifier = Modifier.clickable(onClick = onNext).padding(6.dp))
+        Text("»", color = Violet, fontSize = 22.sp, modifier = Modifier.clickable(onClick = onNext).padding(5.dp))
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                if (shuffleEnabled) "🔀" else "⇄",
+                color = if (shuffleEnabled) Violet else Muted,
+                fontSize = 15.sp,
+                modifier = Modifier.clickable(onClick = onShuffle).padding(horizontal = 4.dp)
+            )
+            Text(
+                when (repeatMode) {
+                    Player.REPEAT_MODE_ALL -> "ALL"
+                    Player.REPEAT_MODE_ONE -> "1"
+                    else -> "OFF"
+                },
+                color = if (repeatMode == Player.REPEAT_MODE_OFF) Muted else Violet,
+                fontSize = 8.sp,
+                modifier = Modifier.clickable(onClick = onRepeat)
+            )
+        }
     }
 }
