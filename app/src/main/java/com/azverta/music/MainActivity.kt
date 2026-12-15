@@ -143,8 +143,8 @@ private fun AzvertaApp() {
         }
         if (currentIndex == -1 && tracks.isNotEmpty()) {
             currentIndex = 0
-            activePlayer.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) })
-            activePlayer.prepare()
+            player?.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) })
+            player?.prepare()
         } else if (tracks.isNotEmpty()) {
             player?.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) })
             player?.prepare()
@@ -324,7 +324,7 @@ private fun AzvertaApp() {
                                 onClick = {
                                     currentIndex = index
                                     activePlayer.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) }, index, 0L)
-                                    player.prepare()
+                                    activePlayer.prepare()
                                     activePlayer.play()
                                 }
                             )
