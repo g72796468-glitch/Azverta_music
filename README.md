@@ -14,8 +14,7 @@ Azverta is an Android music player with a dark glass-inspired interface.
 - AndroidX Media3 ExoPlayer
 - Android SDK 36
 
-## Build
-Push to `main` or run the **Android APK** workflow manually in GitHub Actions.
+## Gemini design partner\n- Run **Gemini Design Partner** in GitHub Actions to get a product/design review saved to `docs/GEMINI_IDEAS.md`.\n- Requires an Actions secret named `GEMINI_API_KEY`; the key is used only in the workflow and is never bundled into the APK.\n- Gemini proposes ideas only; it does not automatically change app source code.\n\n## Build\nPush to `main` or run the **Android APK** workflow manually in GitHub Actions.
 The generated APK is available as the `Azverta-debug` workflow artifact.
 
 ## Status
