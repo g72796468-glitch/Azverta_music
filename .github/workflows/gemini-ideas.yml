@@ -44,7 +44,7 @@ jobs:
           set -euo pipefail
           mkdir -p docs
 
-          PROMPT="$(cat <<'EOF'
+          PROMPT="$(cat <<EOF
           You are the product designer and feature strategist for Azverta, an Android music player.
           Review the actual project context below and produce a practical, opinionated design and product proposal in Russian.
 
@@ -57,7 +57,7 @@ jobs:
           Distinguish ideas that can be built now from ideas needing external APIs, backend services, permissions, or credentials.
           Do not claim anything is already implemented unless the source proves it.
 
-          Requested review focus: ${REVIEW_FOCUS}
+          Requested review focus: $REVIEW_FOCUS
 
           Return these sections:
           # Azverta — обзор Gemini
