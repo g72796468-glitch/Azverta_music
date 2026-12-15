@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import java.util.Locale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.media3.common.MediaItem
@@ -78,6 +79,8 @@ private fun AzvertaApp() {
     var isPlaying by remember { mutableStateOf(false) }
     var activeTab by remember { mutableStateOf("Главная") }
     var liked by remember { mutableStateOf(false) }
+    val importedSongs = remember { mutableStateListOf<ImportedSong>() }
+    var importMessage by remember { mutableStateOf("Поддерживаются CSV, M3U и TXT-плейлисты") }
 
     DisposableEffect(player) {
         val listener = object : Player.Listener {
@@ -124,6 +127,30 @@ private fun AzvertaApp() {
         }
     }
 
+
+    val playlistImporter = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            val result = runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+                    ?: error("Не удалось прочитать файл")
+            }
+            result.onSuccess { content ->
+                val parsed = parsePlaylist(content, uri.lastPathSegment.orEmpty())
+                importedSongs.clear()
+                importedSongs.addAll(parsed)
+                importMessage = if (parsed.isEmpty()) {
+                    "Не нашли треки. Проверь CSV/M3U/TXT или экспорт плейлиста."
+                } else {
+                    "Импортировано ${parsed.size} позиций. Теперь можно сопоставить их с аудиофайлами."
+                }
+            }.onFailure {
+                importMessage = "Ошибка чтения файла: ${it.localizedMessage ?: "неизвестная ошибка"}"
+            }
+        }
+    }
+
     MaterialTheme(
         colorScheme = darkColorScheme(
             primary = Violet,
@@ -149,6 +176,23 @@ private fun AzvertaApp() {
                         .navigationBarsPadding()
                         .padding(horizontal = 22.dp)
                 ) {
+
+                    if (importedSongs.isNotEmpty()) {
+                        Spacer(Modifier.height(18.dp))
+                        GlassCard(modifier = Modifier.fillMaxWidth()) {
+                            Text("ИМПОРТИРОВАННЫЙ ПЛЕЙЛИСТ", color = Violet, fontSize = 10.sp, letterSpacing = 1.5.sp)
+                            Text("${importedSongs.size} композиций", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            importedSongs.take(4).forEach { song ->
+                                Text(
+                                    "♫  ${song.title}" + if (song.artist.isNotBlank()) " — ${song.artist}" else "",
+                                    color = Muted, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (importedSongs.size > 4) Text("И ещё ${importedSongs.size - 4}…", color = Muted, fontSize = 11.sp)
+                            Text("Это список-заготовка: для воспроизведения нужны совпавшие треки из файлов или легального каталога.", color = Muted, fontSize = 10.sp)
+                        }
+                    }
+
                     Spacer(Modifier.height(24.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(modifier = Modifier.weight(1f)) {
@@ -208,6 +252,18 @@ private fun AzvertaApp() {
                         ) {
                             Text("+  Добавить музыку", color = Color.White, fontWeight = FontWeight.SemiBold)
                         }
+
+                        Spacer(Modifier.height(10.dp))
+                        Button(
+                            onClick = { playlistImporter.launch(arrayOf("text/*", "application/*")) },
+                            modifier = Modifier.fillMaxWidth(),
+                            colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF35304D)),
+                            shape = RoundedCornerShape(16.dp)
+                        ) {
+                            Text("⇧  Импортировать плейлист", color = Color.White, fontWeight = FontWeight.SemiBold)
+                        }
+                        Text(importMessage, color = Muted, fontSize = 11.sp)
+                        Text("Spotify • YouTube Music • Apple Music • Deezer • Яндекс Музыка", color = Violet, fontSize = 10.sp)
                     }
 
                     Spacer(Modifier.height(24.dp))
@@ -289,6 +345,69 @@ private fun AzvertaApp() {
 }
 
 private data class Track(val title: String, val uri: Uri)
+
+private data class ImportedSong(val title: String, val artist: String = "")
+
+private fun parsePlaylist(raw: String, fileName: String): List<ImportedSong> {
+    val text = raw.removePrefix("\uFEFF").trim()
+    if (text.isBlank()) return emptyList()
+    val lowerName = fileName.lowercase(Locale.ROOT)
+    val lines = text.lines().map { it.trim() }.filter { it.isNotBlank() }
+    if (lowerName.endsWith(".m3u") || lines.any { it.startsWith("#EXTINF", true) }) {
+        val result = mutableListOf<ImportedSong>()
+        var pendingTitle: String? = null
+        lines.forEach { line ->
+            if (line.startsWith("#EXTINF", true)) {
+                pendingTitle = line.substringAfter(",", "").trim().takeIf { it.isNotBlank() }
+            } else if (!line.startsWith("#")) {
+                val label = pendingTitle ?: line.substringAfterLast('/').substringAfterLast('\\')
+                val parts = label.split(" - ", limit = 2)
+                result += if (parts.size == 2) ImportedSong(parts[1].trim(), parts[0].trim()) else ImportedSong(label)
+                pendingTitle = null
+            }
+        }
+        return result.distinctBy { (it.title + it.artist).lowercase(Locale.ROOT) }
+    }
+    if (lowerName.endsWith(".csv") || lines.first().contains(",")) {
+        val rows = lines.map { parseCsvRow(it) }
+        if (rows.isEmpty()) return emptyList()
+        val headers = rows.first().map { it.trim().lowercase(Locale.ROOT) }
+        val titleIndex = headers.indexOfFirst { it in listOf("track name", "title", "name", "song", "track", "название", "трек") }
+        val artistIndex = headers.indexOfFirst { it in listOf("artist name(s)", "artist", "artists", "artist name", "исполнитель", "исполнители") }
+        val start = if (titleIndex >= 0) 1 else 0
+        val ti = if (titleIndex >= 0) titleIndex else 0
+        return rows.drop(start).mapNotNull { row ->
+            val title = row.getOrNull(ti)?.trim().orEmpty()
+            if (title.isBlank()) null else ImportedSong(
+                title,
+                if (artistIndex >= 0) row.getOrNull(artistIndex)?.trim().orEmpty() else row.getOrNull(1)?.trim().orEmpty()
+            )
+        }.distinctBy { (it.title + it.artist).lowercase(Locale.ROOT) }
+    }
+    return lines.filterNot { it.startsWith("#") }.map { line ->
+        val parts = line.split(" - ", limit = 2)
+        if (parts.size == 2) ImportedSong(parts[1].trim(), parts[0].trim()) else ImportedSong(line)
+    }.distinctBy { (it.title + it.artist).lowercase(Locale.ROOT) }
+}
+
+private fun parseCsvRow(line: String): List<String> {
+    val values = mutableListOf<String>()
+    val cell = StringBuilder()
+    var quoted = false
+    var i = 0
+    while (i < line.length) {
+        val ch = line[i]
+        when {
+            ch == '"' && quoted && i + 1 < line.length && line[i + 1] == '"' -> { cell.append('"'); i++ }
+            ch == '"' -> quoted = !quoted
+            ch == ',' && !quoted -> { values += cell.toString(); cell.clear() }
+            else -> cell.append(ch)
+        }
+        i++
+    }
+    values += cell.toString()
+    return values
+}
 
 @Composable
 private fun GlassCard(
