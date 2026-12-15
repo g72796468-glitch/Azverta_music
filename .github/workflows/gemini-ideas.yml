@@ -1,0 +1,129 @@
+name: Gemini Design Partner
+
+on:
+  workflow_dispatch:
+    inputs:
+      focus:
+        description: "What Gemini should review"
+        required: true
+        type: choice
+        options:
+          - Full product review
+          - Visual style and player UI
+          - Useful features and user experience
+          - Music library and playlist experience
+          - Accessibility and usability
+
+permissions:
+  contents: write
+
+jobs:
+  ideation:
+    name: Generate Azverta product ideas
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Check Gemini secret
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: |
+          if [ -z "$GEMINI_API_KEY" ]; then
+            echo "::error::Add the Gemini API key in Settings > Secrets and variables > Actions with the exact name GEMINI_API_KEY."
+            exit 1
+          fi
+
+      - name: Ask Gemini for a product and design review
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          REVIEW_FOCUS: ${{ inputs.focus }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p docs
+
+          PROMPT="$(cat <<'EOF'
+          You are the product designer and feature strategist for Azverta, an Android music player.
+          Review the actual project context below and produce a practical, opinionated design and product proposal in Russian.
+
+          PRIORITIES:
+          1. Working functionality and everyday usefulness first.
+          2. Clear, fast, accessible UX second.
+          3. Distinctive visual design and motion third.
+          Avoid filler features, fake promises, Spotify cloning, and features that cannot be implemented legally or technically.
+          Keep protected streaming services' content rights and official API restrictions in mind.
+          Distinguish ideas that can be built now from ideas needing external APIs, backend services, permissions, or credentials.
+          Do not claim anything is already implemented unless the source proves it.
+
+          Requested review focus: ${REVIEW_FOCUS}
+
+          Return these sections:
+          # Azverta — обзор Gemini
+          ## Главная идея продукта
+          ## 5 самых ценных улучшений (ranked, with user problem and implementation notes)
+          ## Предложение по визуальному языку
+          ## Главный экран и экран плеера
+          ## Что не стоит добавлять
+          ## План реализации: ближайшие 3 итерации
+          ## Риски и зависимости
+          Make recommendations specific to the source code, not generic music-app advice.
+
+          --- README ---
+          EOF
+          )"
+          cat README.md >> /tmp/azverta-context.txt
+          if [ -f app/src/main/java/com/azverta/music/MainActivity.kt ]; then
+            printf '\n\n--- MainActivity.kt ---\n' >> /tmp/azverta-context.txt
+            cat app/src/main/java/com/azverta/music/MainActivity.kt >> /tmp/azverta-context.txt
+          fi
+          PROMPT="$PROMPT$(cat /tmp/azverta-context.txt)"
+
+          REQUEST="$(jq -n --arg prompt "$PROMPT" '{
+            systemInstruction: {parts: [{text: "You are a senior Android music product designer and pragmatic product strategist. Respond in Russian."}]},
+            contents: [{role: "user", parts: [{text: $prompt}]}],
+            generationConfig: {temperature: 0.75, maxOutputTokens: 4096}
+          }')"
+
+          RESPONSE="$(curl --silent --show-error --fail-with-body \
+            --retry 2 --retry-all-errors --retry-delay 2 \
+            --max-time 120 \
+            -H "x-goog-api-key: ${GEMINI_API_KEY}" \
+            -H "Content-Type: application/json" \
+            -X POST \
+            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent" \
+            -d "$REQUEST")"
+
+          IDEAS="$(printf '%s' "$RESPONSE" | jq -r '[.candidates[0].content.parts[]?.text // empty] | join("\n")')"
+          if [ -z "$IDEAS" ]; then
+            echo "::error::Gemini returned no text. Check API access, model availability, and quota."
+            printf '%s\n' "$RESPONSE" | jq '{error, promptFeedback}'
+            exit 1
+          fi
+
+          {
+            echo "# Azverta — идеи Gemini"
+            echo
+            echo "> Автоматический обзор проекта. Это предложения для команды, не автоматически внесённые изменения в приложение."
+            echo
+            echo "- Фокус: ${REVIEW_FOCUS}"
+            echo "- Дата: $(date -u '+%Y-%m-%d %H:%M UTC')"
+            echo
+            printf '%s\n' "$IDEAS"
+          } > docs/GEMINI_IDEAS.md
+
+      - name: Save review to repository
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add docs/GEMINI_IDEAS.md
+          if git diff --cached --quiet; then
+            echo "Gemini review did not produce any file changes."
+            exit 0
+          fi
+          git commit -m "Add Gemini product and design review"
+          git push
