@@ -58,7 +58,11 @@ import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
-import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import androidx.core.content.ContextCompat
+import com.google.common.util.concurrent.ListenableFuture
+import android.content.ComponentName
 
 private val Night = Color(0xFF080910)
 private val Panel = Color(0xFF171827)
@@ -75,18 +79,20 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AzvertaApp() {
     val context = androidx.compose.ui.platform.LocalContext.current
-    val player = remember {
-        ExoPlayer.Builder(context)
-            // Respect Android audio focus and pause when headphones are unplugged.
-            .setAudioAttributes(
-                AudioAttributes.Builder()
-                    .setUsage(C.USAGE_MEDIA)
-                    .setContentType(C.AUDIO_CONTENT_TYPE_MUSIC)
-                    .build(),
-                true
-            )
-            .setHandleAudioBecomingNoisy(true)
-            .build()
+    var player by remember { mutableStateOf<MediaController?>(null) }
+    var controllerFuture by remember { mutableStateOf<ListenableFuture<MediaController>?>(null) }
+
+    DisposableEffect(context) {
+        val token = SessionToken(context, ComponentName(context, AzvertaPlaybackService::class.java))
+        val future = MediaController.Builder(context, token).buildAsync()
+        controllerFuture = future
+        future.addListener({
+            runCatching { player = future.get() }
+        }, ContextCompat.getMainExecutor(context))
+        onDispose {
+            MediaController.releaseFuture(future)
+            player = null
+        }
     }
     val tracks = remember { mutableStateListOf<Track>() }
     var currentIndex by remember { mutableStateOf(-1) }
@@ -99,18 +105,20 @@ private fun AzvertaApp() {
     var importMessage by remember { mutableStateOf("Поддерживаются CSV, M3U и TXT-плейлисты") }
 
     DisposableEffect(player) {
-        val listener = object : Player.Listener {
-            override fun onIsPlayingChanged(playing: Boolean) {
-                isPlaying = playing
+        val activePlayer = player
+        if (activePlayer != null) {
+            val listener = object : Player.Listener {
+                override fun onIsPlayingChanged(playing: Boolean) {
+                    isPlaying = playing
+                }
+                override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                    currentIndex = activePlayer.currentMediaItemIndex
+                }
             }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                currentIndex = player.currentMediaItemIndex
-            }
-        }
-        player.addListener(listener)
-        onDispose {
-            player.removeListener(listener)
-            player.release()
+            activePlayer.addListener(listener)
+            onDispose { activePlayer.removeListener(listener) }
+        } else {
+            onDispose { }
         }
     }
 
@@ -135,8 +143,8 @@ private fun AzvertaApp() {
         }
         if (currentIndex == -1 && tracks.isNotEmpty()) {
             currentIndex = 0
-            player.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) })
-            player.prepare()
+            activePlayer.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) })
+            activePlayer.prepare()
         } else if (tracks.isNotEmpty()) {
             player.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) })
             player.prepare()
@@ -165,6 +173,17 @@ private fun AzvertaApp() {
                 importMessage = "Ошибка чтения файла: ${it.localizedMessage ?: "неизвестная ошибка"}"
             }
         }
+    }
+
+    val activePlayer = player
+    if (activePlayer == null) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(Night),
+            contentAlignment = Alignment.Center
+        ) {
+            Text("Подключаем музыкальный движок Azverta…", color = Violet)
+        }
+        return
     }
 
     MaterialTheme(
@@ -306,7 +325,7 @@ private fun AzvertaApp() {
                                     currentIndex = index
                                     player.setMediaItems(tracks.map { MediaItem.fromUri(it.uri) }, index, 0L)
                                     player.prepare()
-                                    player.play()
+                                    activePlayer.play()
                                 }
                             )
                             Spacer(Modifier.height(8.dp))
@@ -319,18 +338,18 @@ private fun AzvertaApp() {
                             title = tracks[currentIndex].title,
                             isPlaying = isPlaying,
                             onPlayPause = {
-                                if (player.isPlaying) player.pause()
+                                if (activePlayer.isPlaying) activePlayer.pause()
                                 else {
-                                    if (player.playbackState == Player.STATE_IDLE) player.prepare()
+                                    if (activePlayer.playbackState == Player.STATE_IDLE) player.prepare()
                                     player.play()
                                 }
                             },
-                            onPrevious = { if (player.hasPreviousMediaItem()) player.seekToPreviousMediaItem() },
-                            onNext = { if (player.hasNextMediaItem()) player.seekToNextMediaItem() },
+                            onPrevious = { if (activePlayer.hasPreviousMediaItem()) activePlayer.seekToPreviousMediaItem() },
+                            onNext = { if (activePlayer.hasNextMediaItem()) activePlayer.seekToNextMediaItem() },
                             shuffleEnabled = shuffleEnabled,
                             onShuffle = {
                                 shuffleEnabled = !shuffleEnabled
-                                player.shuffleModeEnabled = shuffleEnabled
+                                activePlayer.shuffleModeEnabled = shuffleEnabled
                             },
                             repeatMode = repeatMode,
                             onRepeat = {
@@ -339,7 +358,7 @@ private fun AzvertaApp() {
                                     Player.REPEAT_MODE_ALL -> Player.REPEAT_MODE_ONE
                                     else -> Player.REPEAT_MODE_OFF
                                 }
-                                player.repeatMode = repeatMode
+                                activePlayer.repeatMode = repeatMode
                             }
                         )
                         Spacer(Modifier.height(12.dp))
