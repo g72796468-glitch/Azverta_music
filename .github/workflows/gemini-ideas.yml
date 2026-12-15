@@ -73,6 +73,7 @@ jobs:
           --- README ---
           EOF
           )"
+          : > /tmp/azverta-context.txt
           cat README.md >> /tmp/azverta-context.txt
           if [ -f app/src/main/java/com/azverta/music/MainActivity.kt ]; then
             printf '\n\n--- MainActivity.kt ---\n' >> /tmp/azverta-context.txt
@@ -86,19 +87,32 @@ jobs:
             generationConfig: {temperature: 0.75, maxOutputTokens: 4096}
           }')"
 
-          RESPONSE="$(curl --silent --show-error --fail-with-body \
-            --retry 2 --retry-all-errors --retry-delay 2 \
-            --max-time 120 \
-            -H "x-goog-api-key: ${GEMINI_API_KEY}" \
-            -H "Content-Type: application/json" \
-            -X POST \
-            "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent" \
-            -d "$REQUEST")"
+          IDEAS=""
+          for MODEL in gemini-3.8-flash gemini-3.5-flash-lite; do
+            echo "Trying Gemini model: $MODEL"
+            for ATTEMPT in 1 2 3; do
+              if RESPONSE="$(curl --silent --show-error --fail-with-body \
+                --max-time 120 \
+                -H "x-goog-api-key: ${GEMINI_API_KEY}" \
+                -H "Content-Type: application/json" \
+                -X POST \
+                "https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent" \
+                -d "$REQUEST")"; then
+                IDEAS="$(printf '%s' "$RESPONSE" | jq -r '[.candidates[0].content.parts[]?.text // empty] | join("\n")')"
+                if [ -n "$IDEAS" ]; then
+                  echo "Gemini review generated with $MODEL"
+                  break 2
+                fi
+                echo "Model returned no text; trying again."
+              else
+                echo "Gemini request failed for $MODEL (attempt $ATTEMPT/3)."
+              fi
+              sleep $((ATTEMPT * 4))
+            done
+          done
 
-          IDEAS="$(printf '%s' "$RESPONSE" | jq -r '[.candidates[0].content.parts[]?.text // empty] | join("\n")')"
           if [ -z "$IDEAS" ]; then
-            echo "::error::Gemini returned no text. Check API access, model availability, and quota."
-            printf '%s\n' "$RESPONSE" | jq '{error, promptFeedback}'
+            echo "::error::All configured Gemini models failed. Check Google AI Studio service status, API access, and quota."
             exit 1
           fi
 
